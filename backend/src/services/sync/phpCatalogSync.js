@@ -2,7 +2,30 @@ const mysql = require('mysql2/promise');
 const logger = require('../../utils/logger');
 const { query } = require('../../config/database');
 
-const PHP_SITE_URL = 'https://almacaribeña.store';
+// Dominio actual del catálogo PHP (almacaribeña.store venció el 01-12-2026; ahora es .es)
+const PHP_SITE_URL = 'https://xn--almacaribea-beb.es';
+
+// Todos los dominios por los que ha pasado el catálogo. Una URL de imagen que apunte
+// a cualquiera de ellos se guarda en "products" como ruta relativa (uploads/floreria/x.jpg),
+// así el PHP la encuentra en su propio servidor sin depender del dominio.
+const DOMINIOS_PROPIOS = [
+  'xn--almacaribea-beb.store', 'almacaribeña.store',
+  'xn--almacaribea-beb.es',    'almacaribeña.es',
+];
+
+function aRutaRelativa(url) {
+  if (!url) return null;
+  const limpia = String(url).trim();
+  if (!limpia) return null;
+  if (!/^https?:\/\//i.test(limpia)) return limpia.replace(/^\/+/, '');
+  try {
+    const u = new URL(limpia);
+    const host = u.hostname.replace(/^www\./, '').toLowerCase();
+    const propio = DOMINIOS_PROPIOS.some(d => new URL(`https://${d}`).hostname === host);
+    if (propio) return decodeURIComponent(u.pathname).replace(/^\/+/, '');
+  } catch { /* URL rara: se deja igual */ }
+  return limpia;
+}
 
 let pool = null;
 
@@ -56,40 +79,81 @@ async function findOrCreateCategoria(p, nombreCategoria) {
 // Crea, actualiza o elimina el producto en "products" según floreria_id.
 // "products" no tiene columna is_active — si el arreglo se desactiva, se borra la fila
 // (no afecta a florería, solo deja de mostrarse en el catálogo público del PHP).
+//
+// Reglas para no duplicar ni perder fotos:
+//  1. Se busca la fila por floreria_id.
+//  2. Si no hay, se busca una fila SIN vínculo (floreria_id NULL) con el mismo nombre
+//     y se vincula/actualiza esa en vez de crear otra.
+//  3. Nunca se borra la foto del catálogo: si el arreglo no trae imagen, se conserva
+//     la que ya tenía la fila (y se copia de vuelta a florería para que se vea ahí también).
 async function syncArreglo(arreglo) {
   const p = getPool();
   if (!p) return;
 
   const isActive = arreglo.disponible_externo === false || arreglo.disponible_externo === 0 ? false : true;
+  const floreriaId = parseInt(arreglo.id, 10);
 
   try {
     if (!isActive) {
-      await desactivarArreglo(arreglo.id);
+      await desactivarArreglo(floreriaId);
       return;
     }
 
     const categoryId = await findOrCreateCategoria(p, arreglo.categoria);
-    const imagePath = arreglo.imagen_url || null;
+    const imagePath = aRutaRelativa(arreglo.imagen_url);
 
-    const [existing] = await p.query('SELECT id FROM products WHERE floreria_id = ? LIMIT 1', [arreglo.id]);
+    let [filas] = await p.query('SELECT id, image_path FROM products WHERE floreria_id = ? LIMIT 1', [floreriaId]);
 
-    if (existing.length) {
+    if (!filas.length && arreglo.nombre) {
+      // Producto que ya existía en el catálogo pero nunca quedó vinculado: se reutiliza.
+      [filas] = await p.query(
+        `SELECT id, image_path FROM products
+         WHERE floreria_id IS NULL AND LOWER(TRIM(name)) = LOWER(TRIM(?))
+         ORDER BY (image_path IS NULL OR image_path = ''), id
+         LIMIT 1`,
+        [arreglo.nombre]
+      );
+      if (filas.length) {
+        await p.query('UPDATE products SET floreria_id = ? WHERE id = ?', [floreriaId, filas[0].id]);
+        logger.info(`phpCatalogSync: vinculado "${arreglo.nombre}" existente (products.id=${filas[0].id}) con floreria_id=${floreriaId}`);
+      }
+    }
+
+    if (filas.length) {
+      const fila = filas[0];
+      const imagenFinal = imagePath || fila.image_path || null;
       await p.query(
         `UPDATE products SET name=?, description=?, price=?, image_path=?, category_id=?
-         WHERE floreria_id=?`,
-        [arreglo.nombre, arreglo.descripcion || null, arreglo.precio_venta, imagePath, categoryId, arreglo.id]
+         WHERE id=?`,
+        [arreglo.nombre, arreglo.descripcion || null, arreglo.precio_venta, imagenFinal, categoryId, fila.id]
       );
-      logger.info(`phpCatalogSync: actualizado "${arreglo.nombre}" en products (floreria_id=${arreglo.id})`);
+      if (!imagePath && fila.image_path) await copiarImagenAFloreria(floreriaId, fila.image_path);
+      logger.info(`phpCatalogSync: actualizado "${arreglo.nombre}" en products (floreria_id=${floreriaId})`);
     } else {
       await p.query(
         `INSERT INTO products (floreria_id, name, description, price, image_path, category_id)
          VALUES (?, ?, ?, ?, ?, ?)`,
-        [arreglo.id, arreglo.nombre, arreglo.descripcion || null, arreglo.precio_venta, imagePath, categoryId]
+        [floreriaId, arreglo.nombre, arreglo.descripcion || null, arreglo.precio_venta, imagePath, categoryId]
       );
-      logger.info(`phpCatalogSync: creado "${arreglo.nombre}" en products (floreria_id=${arreglo.id})`);
+      logger.info(`phpCatalogSync: creado "${arreglo.nombre}" en products (floreria_id=${floreriaId})`);
     }
   } catch (e) {
     logger.error(`phpCatalogSync syncArreglo: ${e.message}`);
+  }
+}
+
+// Si el arreglo en florería no tiene foto pero el catálogo sí, se la copia a florería.
+async function copiarImagenAFloreria(catalogoId, imagePath) {
+  try {
+    const primera = String(imagePath).split(',')[0].trim();
+    if (!primera) return;
+    const url = /^https?:\/\//i.test(primera) ? primera : `${PHP_SITE_URL}/${primera.replace(/^\/+/, '')}`;
+    await query(
+      `UPDATE catalogo SET imagen_url = ? WHERE id = ? AND (imagen_url IS NULL OR imagen_url = '')`,
+      [url, catalogoId]
+    );
+  } catch (e) {
+    logger.warn(`phpCatalogSync copiarImagenAFloreria: ${e.message}`);
   }
 }
 
