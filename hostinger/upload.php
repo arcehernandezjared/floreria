@@ -11,7 +11,7 @@
 // ── Configuración ─────────────────────────────────────────────────────────────
 $SECRET_TOKEN   = getenv('UPLOAD_TOKEN') ?: 'CAMBIA_ESTO_POR_TU_TOKEN_SECRETO';
 $UPLOAD_DIR     = __DIR__ . '/../uploads/floreria/';
-$BASE_URL       = 'https://xn--almacaribea-beb.store/uploads/floreria/';
+$BASE_URL       = 'https://xn--almacaribea-beb.es/uploads/floreria/';
 $MAX_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 $ALLOWED_TYPES  = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
