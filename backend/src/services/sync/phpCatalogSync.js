@@ -2,7 +2,19 @@ const mysql = require('mysql2/promise');
 const logger = require('../../utils/logger');
 const { query } = require('../../config/database');
 
-const PHP_SITE_URL = 'https://almacaribeña.store';
+const PHP_SITE_URL = 'https://xn--almacaribea-beb.es';
+
+// Direcciones del propio catálogo (dominio actual y anteriores, con y sin ñ).
+// Las fotos que vivan ahí se guardan en "products" como ruta relativa
+// (ej. "uploads/floreria/foto.jpg"), así siguen funcionando si cambia el dominio.
+const OWN_SITE_RE = /^https?:\/\/(www\.)?(almacaribeña|xn--almacaribea-beb)\.(store|es)\//i;
+
+function normalizarImagen(url) {
+  if (!url) return null;
+  const limpia = String(url).trim();
+  if (!limpia) return null;
+  return limpia.replace(OWN_SITE_RE, '');
+}
 
 let pool = null;
 
@@ -69,13 +81,28 @@ async function syncArreglo(arreglo) {
     }
 
     const categoryId = await findOrCreateCategoria(p, arreglo.categoria);
-    const imagePath = arreglo.imagen_url || null;
+    const imagePath = normalizarImagen(arreglo.imagen_url);
 
-    const [existing] = await p.query('SELECT id FROM products WHERE floreria_id = ? LIMIT 1', [arreglo.id]);
+    let [existing] = await p.query('SELECT id FROM products WHERE floreria_id = ? LIMIT 1', [arreglo.id]);
+
+    // Si el enlace se perdió (p. ej. al mover el catálogo de dominio), buscar el
+    // producto sin enlace con el mismo nombre y volver a enlazarlo en vez de duplicarlo.
+    if (!existing.length) {
+      const [sinEnlace] = await p.query(
+        'SELECT id FROM products WHERE floreria_id IS NULL AND name = ? LIMIT 2',
+        [arreglo.nombre]
+      );
+      if (sinEnlace.length === 1) {
+        await p.query('UPDATE products SET floreria_id = ? WHERE id = ?', [arreglo.id, sinEnlace[0].id]);
+        logger.info(`phpCatalogSync: re-enlazado "${arreglo.nombre}" (products.id=${sinEnlace[0].id}) con floreria_id=${arreglo.id}`);
+        existing = sinEnlace;
+      }
+    }
 
     if (existing.length) {
+      // Sin foto en florería: se conserva la foto que ya tiene el catálogo
       await p.query(
-        `UPDATE products SET name=?, description=?, price=?, image_path=?, category_id=?
+        `UPDATE products SET name=?, description=?, price=?, image_path=COALESCE(?, image_path), category_id=?
          WHERE floreria_id=?`,
         [arreglo.nombre, arreglo.descripcion || null, arreglo.precio_venta, imagePath, categoryId, arreglo.id]
       );
