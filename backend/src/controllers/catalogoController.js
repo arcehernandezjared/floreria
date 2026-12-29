@@ -232,6 +232,9 @@ async function updateArreglo(req, res) {
         nombre: nombre ?? existing.nombre,
         descripcion: descripcion ?? existing.descripcion,
         imagen_url: imagen_url !== undefined ? imagen_url : existing.imagen_url,
+        imagen_cambio: imagen_url !== undefined
+          && phpCatalogSync.normalizarImagen(imagen_url) !== phpCatalogSync.normalizarImagen(existing.imagen_url),
+        nombre_anterior: existing.nombre,
         precio_venta: precio_venta ?? existing.precio_venta,
         categoria: categoria ?? existing.categoria,
         disponible_externo: disponibleFinal,
@@ -881,6 +884,21 @@ async function limpiarDuplicados(req, res) {
   }
 }
 
+async function getCategoriasCatalogo(req, res) {
+  try {
+    let data = await phpCatalogSync.listarCategorias();
+    if (!data) {
+      // Sin catálogo PHP configurado: usar las categorías ya registradas en florería
+      const rows = await query("SELECT DISTINCT categoria FROM catalogo WHERE categoria IS NOT NULL AND categoria <> '' ORDER BY categoria");
+      data = rows.map(r => ({ id: r.categoria, nombre: r.categoria, oculta: false }));
+    }
+    res.json({ success: true, data });
+  } catch (error) {
+    logger.error(`getCategoriasCatalogo: ${error.message}`);
+    res.status(500).json({ success: false, message: 'No se pudieron cargar las categorías del catálogo' });
+  }
+}
+
 async function importarDesdePhp(req, res) {
   try {
     const resultado = await phpCatalogSync.importarDesdePhp();
@@ -973,4 +991,4 @@ async function migrarImagenesCloudinary(req, res) {
   }
 }
 
-module.exports = { ensureCodigo, ensureCanalPedido, ensureFormaPago, ensurePagoMixto, fixMarkupVentasHoy, getCatalogo, getArregloConFicha, createArreglo, updateArreglo, deleteArreglo, recalcularCostos, registrarVenta, registrarVentaLote, registrarVentaPOS, getVentas, getVentaDetalle, uploadImagen, ventaPersonalizada, revertirVenta, importarDesdePhp, getDuplicados, limpiarDuplicados, migrarImagenesCloudinary };
+module.exports = { ensureCodigo, ensureCanalPedido, ensureFormaPago, ensurePagoMixto, fixMarkupVentasHoy, getCatalogo, getArregloConFicha, createArreglo, updateArreglo, deleteArreglo, recalcularCostos, registrarVenta, registrarVentaLote, registrarVentaPOS, getVentas, getVentaDetalle, uploadImagen, ventaPersonalizada, revertirVenta, importarDesdePhp, getCategoriasCatalogo, getDuplicados, limpiarDuplicados, migrarImagenesCloudinary };

@@ -16,6 +16,17 @@ function normalizarImagen(url) {
   return limpia.replace(OWN_SITE_RE, '');
 }
 
+// Nombre "limpio" para comparar: sin comillas, sin espacios de más y en minúsculas.
+// ('"Eres Luz"' y 'Eres Luz ' son el mismo arreglo)
+function normalizarNombre(nombre) {
+  return String(nombre || '')
+    .normalize('NFC')
+    .replace(/["'“”‘’«»]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 let pool = null;
 
 function getPool() {
@@ -54,6 +65,14 @@ async function ensureSyncSchema() {
   }
 }
 
+// Categorías del catálogo público (las mismas de almacaribeña.es/admin/categorias.php)
+async function listarCategorias() {
+  const p = getPool();
+  if (!p) return null;
+  const [rows] = await p.query('SELECT * FROM categories WHERE type = "categoria" ORDER BY name');
+  return rows.map(c => ({ id: c.id, nombre: c.name, oculta: !!c.is_hidden }));
+}
+
 async function findOrCreateCategoria(p, nombreCategoria) {
   const nombre = (nombreCategoria || 'General').trim();
   const [rows] = await p.query('SELECT id FROM categories WHERE name = ? AND type = "categoria" LIMIT 1', [nombre]);
@@ -88,10 +107,9 @@ async function syncArreglo(arreglo) {
     // Si el enlace se perdió (p. ej. al mover el catálogo de dominio), buscar el
     // producto sin enlace con el mismo nombre y volver a enlazarlo en vez de duplicarlo.
     if (!existing.length) {
-      const [sinEnlace] = await p.query(
-        'SELECT id FROM products WHERE floreria_id IS NULL AND name = ? LIMIT 2',
-        [arreglo.nombre]
-      );
+      const [candidatos] = await p.query('SELECT id, name FROM products WHERE floreria_id IS NULL');
+      const buscados = [arreglo.nombre, arreglo.nombre_anterior].map(normalizarNombre).filter(Boolean);
+      const sinEnlace = candidatos.filter(c => buscados.includes(normalizarNombre(c.name)));
       if (sinEnlace.length === 1) {
         await p.query('UPDATE products SET floreria_id = ? WHERE id = ?', [arreglo.id, sinEnlace[0].id]);
         logger.info(`phpCatalogSync: re-enlazado "${arreglo.nombre}" (products.id=${sinEnlace[0].id}) con floreria_id=${arreglo.id}`);
@@ -100,12 +118,26 @@ async function syncArreglo(arreglo) {
     }
 
     if (existing.length) {
-      // Sin foto en florería: se conserva la foto que ya tiene el catálogo
+      // La foto del catálogo solo se reemplaza si en esta edición se subió otra.
+      // Si solo cambió el precio (u otro dato) se conserva la que ya tiene.
+      const fotoNueva = arreglo.imagen_cambio !== false;
       await p.query(
-        `UPDATE products SET name=?, description=?, price=?, image_path=COALESCE(?, image_path), category_id=?
-         WHERE floreria_id=?`,
-        [arreglo.nombre, arreglo.descripcion || null, arreglo.precio_venta, imagePath, categoryId, arreglo.id]
+        `UPDATE products SET name=?, description=?, price=?,
+           image_path=${fotoNueva ? 'COALESCE(?, image_path)' : "COALESCE(NULLIF(image_path, ''), ?)"}, category_id=?
+         WHERE id=?`,
+        [arreglo.nombre, arreglo.descripcion || null, arreglo.precio_venta, imagePath, categoryId, existing[0].id]
       );
+
+      // Si florería no tenía foto pero el catálogo sí, se copia para que no se
+      // pierda cuando el producto se oculte y se vuelva a publicar.
+      if (!fotoNueva && !imagePath) {
+        const [filas] = await p.query('SELECT image_path FROM products WHERE id = ?', [existing[0].id]);
+        const foto = String(filas[0]?.image_path || '').split(',')[0].trim();
+        if (foto) {
+          const url = /^https?:/i.test(foto) ? foto : `${PHP_SITE_URL}/${foto.replace(/^\/+/, '')}`;
+          await query("UPDATE catalogo SET imagen_url = ? WHERE id = ? AND (imagen_url IS NULL OR imagen_url = '')", [url, arreglo.id]);
+        }
+      }
       logger.info(`phpCatalogSync: actualizado "${arreglo.nombre}" en products (floreria_id=${arreglo.id})`);
     } else {
       await p.query(
@@ -170,4 +202,4 @@ async function importarDesdePhp() {
   return { importados: resultados.length, productos: resultados };
 }
 
-module.exports = { ensureSyncSchema, syncArreglo, desactivarArreglo, importarDesdePhp };
+module.exports = { listarCategorias, normalizarImagen, ensureSyncSchema, syncArreglo, desactivarArreglo, importarDesdePhp };

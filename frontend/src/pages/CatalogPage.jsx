@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import api, { formatMoney } from '../utils/api';
 import toast from 'react-hot-toast';
+import CategoriaSelect from '../components/CategoriaSelect';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const BACKEND_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:3002/api').replace('/api', '');
@@ -178,7 +179,7 @@ function ArregloModal({ arreglo, insumos, onClose, onSave, isPending }) {
   const [form, setForm] = useState({
     nombre:             arreglo?.nombre          ?? '',
     descripcion:        arreglo?.descripcion     ?? '',
-    categoria:          arreglo?.categoria       ?? 'General',
+    categoria:          arreglo?.categoria       ?? '',
     disponible_externo: arreglo?.disponible_externo !== false,
     codigo:             arreglo?.codigo          ?? '',
   });
@@ -341,7 +342,7 @@ function ArregloModal({ arreglo, insumos, onClose, onSave, isPending }) {
               <div className="relative w-full h-44 rounded-xl overflow-hidden border border-gray-700 group">
                 <img src={imagenPreview} alt="preview"
                   className="w-full h-full object-cover"
-                  onError={() => { setImagenPreview(null); setImagenUrl(null); }} />
+                  onError={() => setImagenPreview(null)} />
                 <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-3">
                   <button type="button" onClick={() => fileRef.current?.click()}
                     className="btn-secondary text-xs py-1.5 px-3">
@@ -379,8 +380,8 @@ function ArregloModal({ arreglo, insumos, onClose, onSave, isPending }) {
             </div>
             <div>
               <label className="label">Categoría</label>
-              <input className="input" placeholder="Románticos, Ramos, Eventos..."
-                value={form.categoria} onChange={e => setForm(p => ({ ...p, categoria: e.target.value }))} />
+              <CategoriaSelect value={form.categoria}
+                onChange={categoria => setForm(p => ({ ...p, categoria }))} />
             </div>
             <div className="col-span-2">
               <label className="label">Descripción</label>

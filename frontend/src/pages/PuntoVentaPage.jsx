@@ -9,6 +9,7 @@ import {
 import jsPDF from 'jspdf';
 import api, { formatMoney } from '../utils/api';
 import toast from 'react-hot-toast';
+import CategoriaSelect from '../components/CategoriaSelect';
 import { motion, AnimatePresence } from 'framer-motion';
 
 const BACKEND_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:3002/api').replace('/api', '');
@@ -228,7 +229,7 @@ function ArregloPersonalizadoModal({ insumos, onClose, onVender, isPending }) {
   const [precio, setPrecio]       = useState('');
   const [ingredientes, setIngredientes] = useState([]);
   const [guardar, setGuardar]     = useState(false);
-  const [categoria, setCategoria] = useState('General');
+  const [categoria, setCategoria] = useState('');
   const [buscar, setBuscar]       = useState('');
   const [insumoSel, setInsumoSel] = useState(null);
   const [cant, setCant]           = useState(1);
@@ -421,8 +422,7 @@ function ArregloPersonalizadoModal({ insumos, onClose, onVender, isPending }) {
                 <span className="text-sm text-gray-300">Guardar en catálogo</span>
               </label>
               {guardar && (
-                <input className="input text-sm mt-2" placeholder="Categoría (ej: Románticos)"
-                  value={categoria} onChange={e => setCategoria(e.target.value)} />
+                <CategoriaSelect className="input text-sm mt-2" value={categoria} onChange={setCategoria} />
               )}
             </div>
           </div>
